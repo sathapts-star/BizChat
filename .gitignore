@@ -1,0 +1,15 @@
+
+.env
+.env.*
+venv/
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+backend/Document/uploads/
+backend/Document/documents.json
+backend/main_backup.py
+backend/main_before_charts.py.py
+backend/main_old.py
+
