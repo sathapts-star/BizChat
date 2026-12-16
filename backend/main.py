@@ -79,10 +79,10 @@ PALE = colors.HexColor("#F7F6FA")
 BORDER = colors.HexColor("#E7E3EF")
 WHITE = colors.white
 
+
 app = FastAPI(title="BizChat API")
+
 app.add_middleware(
-    CORSMiddleware,
-    app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
@@ -93,14 +93,13 @@ app.add_middleware(
     ],
     allow_credentials=True,
     allow_methods=["*"],
-    allow_headers=["*"]
-),
-    allow_credentials=True, allow_methods=["*"], allow_headers=["*"]
+    allow_headers=["*"],
 )
 
 documents = {}
 default_chunks = []
 default_embeddings = []
+
 
 
 class ChatRequest(BaseModel):
