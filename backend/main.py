@@ -82,10 +82,19 @@ WHITE = colors.white
 app = FastAPI(title="BizChat API")
 app.add_middleware(
     CORSMiddleware,
+    app.add_middleware(
+    CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173", "http://localhost:5174",
-        "http://127.0.0.1:5173", "http://127.0.0.1:5174"
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+        "https://biz-chat-m6tca9991-ptsatha0911-7877.vercel.app"
     ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+),
     allow_credentials=True, allow_methods=["*"], allow_headers=["*"]
 )
 
@@ -818,7 +827,6 @@ SOURCE DOCUMENTS:
         )
         story = []
 
-        # Cover page
         cover_panel = Table([[
             Paragraph("BIZCHAT", ParagraphStyle(
                 "Brand", fontName="BizChatNoto-Bold", fontSize=12,
@@ -870,8 +878,6 @@ SOURCE DOCUMENTS:
             styles["small"]
         ))
         story.append(PageBreak())
-
-        # Executive dashboard
         story.append(Paragraph("Executive Dashboard", styles["title"]))
         story.append(Paragraph(
             "A high-level view of the key financial and operating measures available in the selected documents.",
@@ -887,7 +893,7 @@ SOURCE DOCUMENTS:
         add_markdown_report(story, report_text, styles)
         story.append(PageBreak())
 
-        # Charts page(s), each chart grouped with its heading to avoid orphaned titles
+        
         story.append(Paragraph("Business Performance", styles["title"]))
         story.append(Paragraph(
             "Visual analysis of source-supported values. Missing chart data is intentionally not estimated.",
