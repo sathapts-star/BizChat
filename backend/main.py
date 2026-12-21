@@ -80,6 +80,7 @@ BORDER = colors.HexColor("#E7E3EF")
 WHITE = colors.white
 
 
+
 app = FastAPI(title="BizChat API")
 
 app.add_middleware(
@@ -89,7 +90,8 @@ app.add_middleware(
         "http://localhost:5174",
         "http://127.0.0.1:5173",
         "http://127.0.0.1:5174",
-        "https://biz-chat-m6tca9991-ptsatha0911-7877.vercel.app"
+        "https://biz-chat-eta.vercel.app",
+        "https://biz-chat-m6tca9991-ptsatha0911-7877.vercel.app",
     ],
     allow_credentials=True,
     allow_methods=["*"],
