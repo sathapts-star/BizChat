@@ -12,4 +12,4 @@ backend/Document/documents.json
 backend/main_backup.py
 backend/main_before_charts.py.py
 backend/main_old.py
-
+backend/firebase-service-account.json

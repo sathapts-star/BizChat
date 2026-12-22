@@ -1,6 +1,13 @@
 
 import { useState, useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
+import {
+  onAuthStateChanged,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut
+} from "firebase/auth";
+import { auth } from "./firebase";
 import "./App.css";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
@@ -26,6 +33,14 @@ async function readResponse(response) {
 }
 
 function App() {
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState("signin");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authError, setAuthError] = useState("");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
   const [history, setHistory] = useState(loadHistory);
   const [activeChatId, setActiveChatId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -58,18 +73,116 @@ function App() {
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
-    localStorage.setItem("bizchat_history", JSON.stringify(history));
-  }, [history]);
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+    });
+
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      fetchDocuments();
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (user) {
+      localStorage.setItem("bizchat_history", JSON.stringify(history));
+    }
+  }, [history, user]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
+  const handleAuthentication = async (e) => {
+    e.preventDefault();
+
+    if (authSubmitting) return;
+
+    setAuthSubmitting(true);
+    setAuthError("");
+
+    try {
+      if (authMode === "signup") {
+        await createUserWithEmailAndPassword(
+          auth,
+          authEmail.trim(),
+          authPassword
+        );
+      } else {
+        await signInWithEmailAndPassword(
+          auth,
+          authEmail.trim(),
+          authPassword
+        );
+      }
+
+      setAuthPassword("");
+    } catch (error) {
+      const messages = {
+        "auth/email-already-in-use": "This email is already registered.",
+        "auth/invalid-email": "Please enter a valid email address.",
+        "auth/weak-password": "Password must contain at least 6 characters.",
+        "auth/invalid-credential": "Incorrect email or password.",
+        "auth/user-not-found": "No account found with this email.",
+        "auth/wrong-password": "Incorrect password.",
+        "auth/too-many-requests": "Too many attempts. Please try again later.",
+        "auth/network-request-failed": "Network error. Check your internet connection."
+      };
+
+      setAuthError(messages[error.code] || error.message);
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+
+      setMessages([]);
+      setActiveChatId(null);
+      setDocuments([]);
+      setSelectedFiles([]);
+      setAnalytics(null);
+      setComparisonResult(null);
+      setComparisonDocumentA("");
+      setComparisonDocumentB("");
+      setActiveSection("dashboard");
+      setQuestion("");
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+
+  const apiFetch = async (url, options = {}) => {
+    const currentUser = auth.currentUser;
+
+    if (!currentUser) {
+      throw new Error("Please sign in to continue.");
+    }
+
+    const token = await currentUser.getIdToken();
+
+    return fetch(url, {
+      ...options,
+      headers: {
+        ...options.headers,
+        Authorization: `Bearer ${token}`
+      }
+    });
+  };
+
   const fetchDocuments = async () => {
+    if (!auth.currentUser) return;
+
     setDocumentsLoading(true);
 
     try {
-      const response = await fetch(`${API_URL}/documents`);
+      const response = await apiFetch(`${API_URL}/documents`);
 
       if (!response.ok) {
         const data = await readResponse(response);
@@ -99,10 +212,6 @@ function App() {
     }
   };
 
-  useEffect(() => {
-    fetchDocuments();
-  }, []);
-
   const deleteDocument = async (id, name) => {
     const confirmed = window.confirm(
       `Are you sure you want to delete "${name}"?`
@@ -113,7 +222,7 @@ function App() {
     setDeletingId(id);
 
     try {
-      const response = await fetch(`${API_URL}/documents/${id}`, {
+      const response = await apiFetch(`${API_URL}/documents/${id}`, {
         method: "DELETE"
       });
 
@@ -192,7 +301,7 @@ function App() {
     });
 
     try {
-      const response = await fetch(`${API_URL}/chat`, {
+      const response = await apiFetch(`${API_URL}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question: userQuestion })
@@ -264,7 +373,6 @@ function App() {
     ]);
   };
 
-
   const uploadDocuments = async () => {
     if (!selectedFiles.length || uploading) return;
 
@@ -296,7 +404,7 @@ function App() {
         const formData = new FormData();
         formData.append("file", file);
 
-        const response = await fetch(`${API_URL}/upload`, {
+        const response = await apiFetch(`${API_URL}/upload`, {
           method: "POST",
           body: formData
         });
@@ -312,7 +420,6 @@ function App() {
         }
 
         await fetchDocuments();
-
       } catch (error) {
         console.error("PDF Upload Failed:", error);
 
@@ -359,13 +466,13 @@ function App() {
   );
 
   const fetchAnalytics = async () => {
-    if (analyticsLoading) return;
+    if (analyticsLoading || !auth.currentUser) return;
 
     setAnalyticsLoading(true);
     setAnalyticsError("");
 
     try {
-      const response = await fetch(`${API_URL}/analytics`, {
+      const response = await apiFetch(`${API_URL}/analytics`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({})
@@ -387,10 +494,10 @@ function App() {
   };
 
   useEffect(() => {
-    if (activeSection === "analytics") {
+    if (user && activeSection === "analytics") {
       fetchAnalytics();
     }
-  }, [activeSection]);
+  }, [activeSection, user]);
 
   const formatCurrency = (value) =>
     new Intl.NumberFormat("en-IN", {
@@ -417,7 +524,7 @@ function App() {
     setComparisonResult(null);
 
     try {
-      const response = await fetch(`${API_URL}/compare`, {
+      const response = await apiFetch(`${API_URL}/compare`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -510,74 +617,74 @@ function App() {
   };
 
   const generateReport = async () => {
-  if (reportLoading) return;
+    if (reportLoading) return;
 
-  setReportLoading(true);
-  setReportError("");
-  setReportSuccess("");
+    setReportLoading(true);
+    setReportError("");
+    setReportSuccess("");
 
-  const selectedIds = documents
-    .filter((doc) => doc.status === "Completed")
-    .map((doc) => doc.id);
+    const selectedIds = documents
+      .filter((doc) => doc.status === "Completed")
+      .map((doc) => doc.id);
 
-  if (selectedIds.length === 0) {
-    setReportError("Please upload at least one completed PDF document.");
-    setReportLoading(false);
-    return;
-  }
-
-  try {
-    const response = await fetch(`${API_URL}/reports/generate`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        selected_document_ids: selectedIds
-      })
-    });
-
-    if (!response.ok) {
-      const data = await readResponse(response);
-      throw new Error(data.detail || "Report generation failed.");
+    if (selectedIds.length === 0) {
+      setReportError("Please upload at least one completed PDF document.");
+      setReportLoading(false);
+      return;
     }
 
-    const contentType = response.headers.get("content-type") || "";
+    try {
+      const response = await apiFetch(`${API_URL}/reports/generate`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          selected_document_ids: selectedIds
+        })
+      });
 
-    if (!contentType.includes("application/pdf")) {
-      throw new Error("The backend did not return a PDF file.");
+      if (!response.ok) {
+        const data = await readResponse(response);
+        throw new Error(data.detail || "Report generation failed.");
+      }
+
+      const contentType = response.headers.get("content-type") || "";
+
+      if (!contentType.includes("application/pdf")) {
+        throw new Error("The backend did not return a PDF file.");
+      }
+
+      const blob = await response.blob();
+
+      if (!blob.size) {
+        throw new Error("The generated PDF is empty.");
+      }
+
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.download = "BizChat_Business_Intelligence_Report.pdf";
+
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+
+      window.setTimeout(() => {
+        window.URL.revokeObjectURL(url);
+      }, 1000);
+
+      setReportSuccess(
+        "Your business intelligence report was downloaded successfully."
+      );
+    } catch (error) {
+      console.error("Report generation error:", error);
+      setReportError(error.message || "Unable to generate the report.");
+    } finally {
+      setReportLoading(false);
     }
-
-    const blob = await response.blob();
-
-    if (!blob.size) {
-      throw new Error("The generated PDF is empty.");
-    }
-
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement("a");
-
-    link.href = url;
-    link.download = "BizChat_Business_Intelligence_Report.pdf";
-
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-
-    window.setTimeout(() => {
-      window.URL.revokeObjectURL(url);
-    }, 1000);
-
-    setReportSuccess(
-      "Your business intelligence report was downloaded successfully."
-    );
-  } catch (error) {
-    console.error("Report generation error:", error);
-    setReportError(error.message || "Unable to generate the report.");
-  } finally {
-    setReportLoading(false);
-  }
-};
+  };
 
   const navigation = [
     { id: "dashboard", icon: "▦", label: "Dashboard" },
@@ -598,6 +705,114 @@ function App() {
     comparison: "Document Comparison",
     reports: "Report Generator"
   };
+
+  if (authLoading) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <h2>BizChat</h2>
+          <p>Checking your authentication...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <div className="brand-icon">✦</div>
+          <h1>Welcome to BizChat</h1>
+          <p>Chat with your business data using AI.</p>
+
+          <div className="auth-tabs">
+            <button
+              type="button"
+              className={authMode === "signin" ? "selected" : ""}
+              onClick={() => {
+                setAuthMode("signin");
+                setAuthError("");
+              }}
+            >
+              Sign In
+            </button>
+
+            <button
+              type="button"
+              className={authMode === "signup" ? "selected" : ""}
+              onClick={() => {
+                setAuthMode("signup");
+                setAuthError("");
+              }}
+            >
+              Sign Up
+            </button>
+          </div>
+
+          <form onSubmit={handleAuthentication}>
+            <label htmlFor="auth-email">Email Address</label>
+            <input
+              id="auth-email"
+              type="email"
+              value={authEmail}
+              onChange={(e) => setAuthEmail(e.target.value)}
+              placeholder="Enter your email"
+              autoComplete="email"
+              required
+            />
+
+            <label htmlFor="auth-password">Password</label>
+            <input
+              id="auth-password"
+              type="password"
+              value={authPassword}
+              onChange={(e) => setAuthPassword(e.target.value)}
+              placeholder="Enter your password"
+              minLength={6}
+              autoComplete={
+                authMode === "signup" ? "new-password" : "current-password"
+              }
+              required
+            />
+
+            {authError && (
+              <p className="auth-error">{authError}</p>
+            )}
+
+            <button
+              type="submit"
+              className="auth-submit"
+              disabled={authSubmitting}
+            >
+              {authSubmitting
+                ? "Please wait..."
+                : authMode === "signin"
+                  ? "Sign In"
+                  : "Create Account"}
+            </button>
+          </form>
+
+          <p className="auth-switch">
+            {authMode === "signin"
+              ? "Don't have an account?"
+              : "Already have an account?"}
+
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode(
+                  authMode === "signin" ? "signup" : "signin"
+                );
+                setAuthError("");
+              }}
+            >
+              {authMode === "signin" ? "Sign Up" : "Sign In"}
+            </button>
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="app">
@@ -673,6 +888,8 @@ function App() {
         .report-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-top:20px; }
         .report-success { color:#16845b !important; margin-top:16px; }
         .report-error { color:#b42318 !important; margin-top:16px; }
+        .user-email { color:#625b70; font-size:13px; }
+        .logout-button { border:1px solid #e4deef; background:white; color:#7044c4; padding:9px 14px; border-radius:8px; cursor:pointer; }
         @media(max-width:1000px) { .analytics-kpi-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .analytics-content-grid { grid-template-columns:1fr; } }
         @media(max-width:560px) { .analytics-kpi-grid { grid-template-columns:1fr; } .analytics-intro { align-items:flex-start; } .analytics-bars { gap:8px; padding-left:0; padding-right:0; } .analytics-bars.analytics-bars-many { min-width:720px; } .analytics-bar-column strong { font-size:10px; } .analytics-bar-column span { font-size:11px; } .analytics-chart-panel,.analytics-insights-panel,.analytics-table-panel { padding:15px; } .comparison-select-grid,.comparison-result-grid,.comparison-subgrid { grid-template-columns:1fr; } .comparison-difference-grid { grid-template-columns:1fr; } .comparison-metric-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .comparison-report-card,.comparison-section,.comparison-select-panel { padding:15px; } }
       `}</style>
@@ -723,7 +940,10 @@ function App() {
 
           <div className="topbar-right">
             <span className="online-status">System Online</span>
-            <div className="profile-avatar">B</div>
+            <span className="user-email">{user?.email}</span>
+            <button className="logout-button" onClick={handleLogout}>
+              Sign Out
+            </button>
           </div>
         </header>
 
@@ -1144,7 +1364,6 @@ function App() {
                       <span className="analytics-kpi-icon">₹</span>
                       <p>Total Sales</p>
                       <h2>{formatCurrency(analytics.total_sales)}</h2>
-
                       <small>Across analysed periods</small>
                     </div>
                     <div className="analytics-kpi-card">
@@ -1674,3 +1893,4 @@ function App() {
 }
 
 export default App;
+
