@@ -283,7 +283,8 @@ def save_metadata():
             "pages": document["pages"],
             "total_chunks": document["total_chunks"],
             "created_at": document["created_at"],
-            "size": document["size"]
+            "size": document["size"],
+            "owner_id": document.get("owner_id")
         })
 
     temp_path = METADATA_PATH.with_suffix(".tmp")
@@ -319,6 +320,29 @@ def load_metadata():
 
 
 load_metadata()
+
+
+def get_user_document(document_id: str, current_user_id: str):
+    """Return a document only when it belongs to the authenticated user."""
+    document = documents.get(document_id)
+
+    # A missing owner_id means this is legacy metadata. Do not expose it to
+    # any account: the original owner cannot be established safely.
+    if document is None or document.get("owner_id") != current_user_id:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found."
+        )
+
+    return document
+
+
+def get_user_documents(current_user_id: str):
+    """Return only documents owned by the authenticated user."""
+    return [
+        document for document in documents.values()
+        if document.get("owner_id") == current_user_id
+    ]
 
 
 def generate_ai_content(prompt, attempts=3):
@@ -447,8 +471,16 @@ def ensure_default_document_index():
     default_chunks, default_embeddings = create_document_index(text)
 
 
-def get_analytics_document_text(selected_document_ids=None):
-    document_texts = []
+def get_analytics_document_text(
+    selected_document_ids=None,
+    current_user_id=None
+):
+    """Extract text only from documents owned by the signed-in user."""
+    if not current_user_id:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required. Please sign in."
+        )
 
     if selected_document_ids is not None:
         if not selected_document_ids:
@@ -457,43 +489,30 @@ def get_analytics_document_text(selected_document_ids=None):
                 detail="Please select at least one document."
             )
 
-        selected_documents = []
-
-        for document_id in selected_document_ids:
-            document = documents.get(document_id)
-
-            if document is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Document not found: {document_id}"
-                )
-
-            selected_documents.append(document)
-
+        # Ownership is checked for every ID. Never reveal whether another
+        # user's document ID exists.
+        selected_documents = [
+            get_user_document(document_id, current_user_id)
+            for document_id in selected_document_ids
+        ]
     else:
-        selected_documents = list(documents.values())
+        selected_documents = get_user_documents(current_user_id)
 
-    if selected_documents:
-        for document in selected_documents:
-            file_path = document["path"]
+    if not selected_documents:
+        raise HTTPException(
+            status_code=404,
+            detail="No documents found for your account. Please upload a PDF first."
+        )
 
-            if not file_path.exists():
-                continue
+    document_texts = []
 
-            reader = PdfReader(str(file_path))
-            extracted_text = "\n".join(
-                page.extract_text() or ""
-                for page in reader.pages
-            )
+    for document in selected_documents:
+        file_path = document["path"]
 
-            if extracted_text.strip():
-                document_texts.append({
-                    "filename": document["filename"],
-                    "text": extracted_text
-                })
+        if not file_path.exists():
+            continue
 
-    elif selected_document_ids is None and PDF_PATH.exists():
-        reader = PdfReader(str(PDF_PATH))
+        reader = PdfReader(str(file_path))
         extracted_text = "\n".join(
             page.extract_text() or ""
             for page in reader.pages
@@ -501,14 +520,14 @@ def get_analytics_document_text(selected_document_ids=None):
 
         if extracted_text.strip():
             document_texts.append({
-                "filename": PDF_PATH.name,
+                "filename": document["filename"],
                 "text": extracted_text
             })
 
     if not document_texts:
         raise HTTPException(
             status_code=404,
-            detail="No readable business documents found."
+            detail="No readable business documents found in your account."
         )
 
     return document_texts
@@ -968,7 +987,7 @@ def get_documents(
                 else "Missing"
             )
         }
-        for document in documents.values()
+        for document in get_user_documents(current_user_id)
     ]
 
 
@@ -1020,7 +1039,8 @@ async def upload_document(
                 "size": len(contents),
                 "path": uploaded_path,
                 "chunks": chunks,
-                "embeddings": embeddings
+                "embeddings": embeddings,
+                "owner_id": current_user_id
             }
 
             documents[document_id] = document
@@ -1042,7 +1062,7 @@ async def upload_document(
             "filename": Path(file.filename).name,
             "pages": len(reader.pages),
             "total_chunks": len(chunks),
-            "total_documents": len(documents)
+            "total_documents": len(get_user_documents(current_user_id))
         }
 
     except HTTPException:
@@ -1064,13 +1084,7 @@ def delete_document(
     document_id: str,
     current_user_id: str = Depends(verify_firebase_token)
 ):
-    document = documents.get(document_id)
-
-    if document is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Document not found."
-        )
+    document = get_user_document(document_id, current_user_id)
 
     try:
         if document["path"].exists():
@@ -1082,7 +1096,7 @@ def delete_document(
         return {
             "message": "Document deleted successfully!",
             "deleted_id": document_id,
-            "total_documents": len(documents)
+            "total_documents": len(get_user_documents(current_user_id))
         }
 
     except Exception as exc:
@@ -1124,53 +1138,26 @@ def chat(
                     detail="Please select at least one document."
                 )
 
-            selected_documents = []
-
-            for document_id in request.selected_document_ids:
-                document = documents.get(document_id)
-
-                if document is None:
-                    raise HTTPException(
-                        status_code=404,
-                        detail=f"Document not found: {document_id}"
-                    )
-
-                selected_documents.append(document)
-
+            selected_documents = [
+                get_user_document(document_id, current_user_id)
+                for document_id in request.selected_document_ids
+            ]
         else:
-            selected_documents = list(documents.values())
+            selected_documents = get_user_documents(current_user_id)
 
-        if selected_documents:
-            for document in selected_documents:
-                ensure_document_index(document)
-
-                results = retrieve_relevant_chunks(
-                    request.question,
-                    document["chunks"],
-                    document["embeddings"],
-                    top_k=3
-                )
-
-                for score, chunk in results:
-                    all_results.append({
-                        "score": score,
-                        "chunk": chunk,
-                        "filename": document["filename"]
-                    })
-
-        elif request.selected_document_ids is not None:
+        if not selected_documents:
             raise HTTPException(
                 status_code=404,
-                detail="No selected documents are available."
+                detail="No documents found for your account. Please upload a PDF first."
             )
 
-        else:
-            ensure_default_document_index()
+        for document in selected_documents:
+            ensure_document_index(document)
 
             results = retrieve_relevant_chunks(
                 request.question,
-                default_chunks,
-                default_embeddings,
+                document["chunks"],
+                document["embeddings"],
                 top_k=3
             )
 
@@ -1178,7 +1165,7 @@ def chat(
                 all_results.append({
                     "score": score,
                     "chunk": chunk,
-                    "filename": PDF_PATH.name
+                    "filename": document["filename"]
                 })
 
         if not all_results:
@@ -1251,7 +1238,8 @@ def get_analytics(
 ):
     try:
         document_texts = get_analytics_document_text(
-            request.selected_document_ids
+            request.selected_document_ids,
+            current_user_id
         )
 
         combined_text = "\n\n".join(
@@ -1373,7 +1361,8 @@ def compare_documents(
 
     try:
         document_texts = get_analytics_document_text(
-            request.selected_document_ids
+            request.selected_document_ids,
+            current_user_id
         )
 
         if len(document_texts) != 2:
@@ -1546,7 +1535,8 @@ def generate_business_report(
 
     try:
         document_texts = get_analytics_document_text(
-            request.selected_document_ids
+            request.selected_document_ids,
+            current_user_id
         )
 
         combined_text = "\n\n".join(
