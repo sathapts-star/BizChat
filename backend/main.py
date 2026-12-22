@@ -231,7 +231,7 @@ def verify_firebase_token(
     try:
         decoded_token = auth.verify_id_token(
             credentials_data.credentials,
-            check_revoked=True
+        
         )
         return decoded_token["uid"]
 
@@ -321,10 +321,6 @@ def load_metadata():
 load_metadata()
 
 
-# ---------------------------------------------------------------------
-# Gemini helper
-# ---------------------------------------------------------------------
-
 def generate_ai_content(prompt, attempts=3):
     if client is None:
         raise HTTPException(
@@ -362,11 +358,6 @@ def generate_ai_content(prompt, attempts=3):
             time.sleep(2 ** attempt)
 
     raise last_error
-
-
-# ---------------------------------------------------------------------
-# PDF and document processing
-# ---------------------------------------------------------------------
 
 def extract_pdf_text(contents):
     reader = PdfReader(BytesIO(contents))
